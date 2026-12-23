@@ -10,6 +10,7 @@ import { checkForNewRelease } from "./versioning";
 import { EC2_STATE_EVENT, handleEc2StateChangeEvent, watchdogEvent } from "./eventBridge";
 import { getGame } from "./games";
 import { saveGameConfig } from "./gameConfig";
+import { CREATE_RESTORE_URL_EVENT, createRestoreUrl } from "./createRestoreUrl";
 
 const MAX_BODY = 10_000;
 const LOGIN_TYPE = "login";
@@ -41,12 +42,15 @@ const ALLOWED_REQUESTS = [
     REGENERATE_PIN_TYPE,
 ];
 
-export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResult> => {
+export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResult | { url: string }> => {
     if ((event as any).type === "GnawsWatchdog") {
         return await watchdogEvent();
     }
     if ((event as any)?.["detail-type"] === EC2_STATE_EVENT) {
         return await handleEc2StateChangeEvent(event);
+    }
+    if ((event as any).type === CREATE_RESTORE_URL_EVENT) {
+        return await createRestoreUrl((event as any).restoreBackupKey);
     }
     let requestType, params;
     const request = parseRequest(event.body);

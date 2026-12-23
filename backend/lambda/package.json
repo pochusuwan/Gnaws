@@ -7,6 +7,7 @@
         "@aws-sdk/client-s3": "^3.1196.0",
         "@aws-sdk/client-secrets-manager": "^3.954.0",
         "@aws-sdk/client-sfn": "^3.958.0",
+        "@aws-sdk/s3-request-presigner": "^3.1196.0",
         "@aws-sdk/util-dynamodb": "^3.958.0",
         "bcryptjs": "^3.0.3",
         "jsonwebtoken": "^9.0.0",

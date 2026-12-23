@@ -42,6 +42,14 @@
       },
       "Next": "WriteToServerDDB"
     },
+    "FailRestore": {
+      "Type": "Pass",
+      "Assign": {
+        "status": "failed",
+        "message": "Failed to restore backup. Game server was not started"
+      },
+      "Next": "WriteToServerDDB"
+    },
     "InvalidSetupCommandStatus": {
       "Type": "Pass",
       "Assign": {
@@ -226,6 +234,19 @@
           "Next": "Success"
         },
         {
+          "And": [
+            {
+              "Variable": "$.commandResult.Status",
+              "StringEquals": "Success"
+            },
+            {
+              "Variable": "$.restoreBackupKey",
+              "IsPresent": true
+            }
+          ],
+          "Next": "CreateRestoreUrl"
+        },
+        {
           "Variable": "$.commandResult.Status",
           "StringEquals": "Success",
           "Next": "StartGameServer"
@@ -259,6 +280,88 @@
         }
       ],
       "Default": "InvalidSetupCommandStatus"
+    },
+    "CreateRestoreUrl": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName.$": "$.backendFunctionName",
+        "Payload": {
+          "type": "GnawsCreateRestoreUrl",
+          "restoreBackupKey.$": "$.restoreBackupKey"
+        }
+      },
+      "ResultSelector": {
+        "url.$": "$.Payload.url"
+      },
+      "ResultPath": "$.restore",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.restoreError",
+          "Next": "FailRestore"
+        }
+      ],
+      "Next": "RestoreBackup"
+    },
+    "RestoreBackup": {
+      "QueryLanguage": "JSONata",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:ssm:sendCommand",
+      "Arguments": {
+        "InstanceIds": "{% [$states.input.instanceId] %}",
+        "DocumentName": "AWS-RunShellScript",
+        "TimeoutSeconds": 60,
+        "Parameters": {
+          "commands": "{% [\"/opt/gnaws/entrypoints/restore_server.sh '\" & $states.input.restore.url & \"'\"] %}",
+          "executionTimeout": ["600"]
+        }
+      },
+      "Output": "{% $merge([$states.input, $states.result]) %}",
+      "Next": "WaitForRestoreCommand"
+    },
+    "WaitForRestoreCommand": {
+      "Type": "Wait",
+      "Seconds": 15,
+      "Next": "GetRestoreCommandResult"
+    },
+    "GetRestoreCommandResult": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:ssm:getCommandInvocation",
+      "Parameters": {
+        "CommandId.$": "$.Command.CommandId",
+        "InstanceId.$": "$.instanceId"
+      },
+      "ResultPath": "$.commandResult",
+      "Next": "CheckRestoreOutput"
+    },
+    "CheckRestoreOutput": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.commandResult.Status",
+          "StringEquals": "Success",
+          "Next": "StartGameServer"
+        },
+        {
+          "Or": [
+            {
+              "Variable": "$.commandResult.Status",
+              "StringEquals": "Pending"
+            },
+            {
+              "Variable": "$.commandResult.Status",
+              "StringEquals": "InProgress"
+            },
+            {
+              "Variable": "$.commandResult.Status",
+              "StringEquals": "Delayed"
+            }
+          ],
+          "Next": "WaitForRestoreCommand"
+        }
+      ],
+      "Default": "FailRestore"
     },
     "StartGameServer": {
       "QueryLanguage": "JSONata",

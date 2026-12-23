@@ -177,6 +177,24 @@ export class GnawsStack extends cdk.Stack {
                 resources: [this.backupBucket.arnForObjects("*/config-*.json")],
             }),
         );
+        // Needed to create temporary download links for restoring a backup
+        backend.addToRolePolicy(
+            new iam.PolicyStatement({
+                actions: ["s3:GetObject"],
+                resources: [this.backupBucket.arnForObjects("*/backup-*.zip")],
+            }),
+        );
+        // Setup workflow calls backend to create the download link. This is a separate policy because
+        // adding it to the workflow's default policy creates a circular dependency with backend.
+        new iam.Policy(this, "GnawsSetupInvokeBackendPolicy", {
+            roles: [this.setupServerFunction.role],
+            statements: [
+                new iam.PolicyStatement({
+                    actions: ["lambda:InvokeFunction"],
+                    resources: [backend.functionArn],
+                }),
+            ],
+        });
         this.userTable.grantFullAccess(backend);
         this.serverTable.grantFullAccess(backend);
         this.workflowTable.grantFullAccess(backend);
@@ -494,7 +512,8 @@ export class GnawsStack extends cdk.Stack {
 
         this.setupServerFunction = new sfn.StateMachine(this, "GnawsSetupGameServer", {
             definitionBody: sfn.DefinitionBody.fromFile("backend/stepfunctions/setup-game-server.asl.json"),
-            timeout: cdk.Duration.minutes(80),
+            // Includes up to 10 minutes to restore a backup
+            timeout: cdk.Duration.minutes(90),
         });
         this.addEC2DescribePermissions(this.setupServerFunction);
         this.addEC2StartPermissions(this.setupServerFunction);
