@@ -8,6 +8,7 @@ import { DescribeExecutionCommand } from "@aws-sdk/client-sfn";
 import { AUTO_SHUTDOWN_SERVER_FUNCTION_ARN, startWorkflow, STOP_SERVER_FUNCTION_ARN } from "./workflows";
 import { createRoute53RecordForServer, getNewShutdownTime } from "./serverConfig";
 import { Server } from "./types";
+import { trySaveServerConfig } from "./configBackup";
 
 export const EC2_STATE_EVENT = "EC2 Instance State-change Notification";
 const BACKUP_BUCKET_NAME = process.env.BACKUP_BUCKET_NAME!;
@@ -171,6 +172,8 @@ async function checkScheduledShutdown(): Promise<void> {
                 }
                 continue;
             }
+            // Failure is logged. Still stop the server to avoid running cost
+            await trySaveServerConfig(server);
             const result = await startWorkflow(server.name, instanceId, STOP_SERVER_FUNCTION_ARN, {
                 backupBucketName: BACKUP_BUCKET_NAME,
                 shouldBackup: true,

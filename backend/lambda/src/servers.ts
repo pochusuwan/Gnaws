@@ -34,6 +34,7 @@ import {
 import { getStoredLatestVersion } from "./versioning";
 import { buildGameConfigPayload, buildGameServerConfigForReinstall } from "./gameConfig";
 import { getGames } from "./games";
+import { trySaveServerConfig } from "./configBackup";
 
 const BACKUP_BUCKET_NAME = process.env.BACKUP_BUCKET_NAME!;
 
@@ -265,6 +266,18 @@ export const serverAction = async (user: User, params: any): Promise<APIGatewayP
         }
     }
 
+    let startedMessage = "Started";
+    if (action === ACTION_BACKUP || action === ACTION_TERMINATE || (action === ACTION_STOP && shouldBackup)) {
+        const configSaved = await trySaveServerConfig(server);
+        if (!configSaved && action === ACTION_STOP) {
+            // Still stop the server to avoid running cost
+            startedMessage = "Started, but failed to back up server config";
+        } else if (!configSaved) {
+            await removeWorkflowLock(instanceId);
+            return serverError(`Failed to back up server config. ${action} was not started`);
+        }
+    }
+
     let result;
     if (action === ACTION_START) {
         result = await startWorkflow(server.name, instanceId, START_SERVER_FUNCTION_ARN, {
@@ -352,9 +365,9 @@ export const serverAction = async (user: User, params: any): Promise<APIGatewayP
             },
         });
     } catch (e) {
-        return success({ message: "Started" });
+        return success({ message: startedMessage });
     }
-    return success({ message: "Started" });
+    return success({ message: startedMessage });
 };
 
 export const aquireWorkflowLock = async (resourceId: string, action: string) => {

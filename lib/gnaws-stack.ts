@@ -171,6 +171,12 @@ export class GnawsStack extends cdk.Stack {
                 resources: ["*"],
             }),
         );
+        backend.addToRolePolicy(
+            new iam.PolicyStatement({
+                actions: ["s3:PutObject"],
+                resources: [this.backupBucket.arnForObjects("*/config-*.json")],
+            }),
+        );
         this.userTable.grantFullAccess(backend);
         this.serverTable.grantFullAccess(backend);
         this.workflowTable.grantFullAccess(backend);
@@ -420,8 +426,19 @@ export class GnawsStack extends cdk.Stack {
             }),
         });
         // Create backup S3 bucket
+        // <serverName>/backup-*.zip are game saves uploaded by game servers
+        // <serverName>/config-*.json are server configs, including passwords. Only the backend has access.
         this.backupBucket = new s3.Bucket(this, "GnawsBackupBucket", {
-            blockPublicAccess: s3.BlockPublicAccess.BLOCK_ACLS_ONLY,
+            blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+            enforceSSL: true,
+            // Recover saves overwritten by a compromised game server
+            versioned: true,
+            lifecycleRules: [
+                {
+                    noncurrentVersionExpiration: Duration.days(30),
+                    abortIncompleteMultipartUploadAfter: Duration.days(7),
+                },
+            ],
         });
         // Store current infrastructure version
         this.infraVersionParam = new ssm.StringParameter(this, "GnawsInfraVersion", {
@@ -443,7 +460,8 @@ export class GnawsStack extends cdk.Stack {
 
         this.stopServerFunction = new sfn.StateMachine(this, "GnawsStopGameServer", {
             definitionBody: sfn.DefinitionBody.fromFile("backend/stepfunctions/stop-game-server.asl.json"),
-            timeout: cdk.Duration.minutes(15),
+            // Up to 20 minutes to stop the game, then 10 minutes to back up
+            timeout: cdk.Duration.minutes(40),
         });
         this.addEC2DescribePermissions(this.stopServerFunction);
         this.addEC2StopPermissions(this.stopServerFunction);
@@ -466,7 +484,12 @@ export class GnawsStack extends cdk.Stack {
         });
         this.addEC2DescribePermissions(this.getServerStatusFunction);
         this.addSsmCommandPermission(this.getServerStatusFunction);
-        this.backupBucket.grantRead(this.getServerStatusFunction);
+        this.getServerStatusFunction.role.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                actions: ["s3:ListBucket"],
+                resources: [this.backupBucket.bucketArn],
+            }),
+        );
         this.serverTable.grantWriteData(this.getServerStatusFunction);
 
         this.setupServerFunction = new sfn.StateMachine(this, "GnawsSetupGameServer", {
@@ -530,7 +553,14 @@ export class GnawsStack extends cdk.Stack {
             roles: [this.ec2Role.roleName],
         });
         this.ec2Role.addManagedPolicy(iam.ManagedPolicy.fromAwsManagedPolicyName("AmazonSSMManagedInstanceCore"));
-        this.backupBucket.grantReadWrite(this.ec2Role);
+        // All game servers share this role. Upload only, so a compromised server cannot read
+        // configs and saves of other servers, or delete backups.
+        this.ec2Role.addToPolicy(
+            new iam.PolicyStatement({
+                actions: ["s3:PutObject", "s3:AbortMultipartUpload"],
+                resources: [this.backupBucket.arnForObjects("*/backup-*.zip")],
+            }),
+        );
     }
 
     private addEC2DescribePermissions(stateMachine: sfn.StateMachine) {
