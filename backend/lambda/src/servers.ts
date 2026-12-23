@@ -510,13 +510,17 @@ const sendServerCommand = async (server: Server, instanceId: string, command: an
     if (typeof command !== "string" || command.length < 1 || command.length > 128) {
         return clientError("Invalid command. Must be between 1 to 128 characters");
     }
+    // The command is passed as a single-quoted argument to a root shell via SSM. Escape any
+    // single quote (close quote, escaped quote, reopen quote) so the command cannot break out
+    // of the quotes and run arbitrary shell. write_server_stdin.sh then writes it to the game.
+    const escapedCommand = command.replace(/'/g, "'\\''");
     try {
         const response = await ssmClient.send(
             new SendCommandCommand({
                 InstanceIds: [instanceId],
                 DocumentName: "AWS-RunShellScript",
                 Parameters: {
-                    commands: [`/opt/gnaws/entrypoints/write_server_stdin.sh '${command}'`],
+                    commands: [`/opt/gnaws/entrypoints/write_server_stdin.sh '${escapedCommand}'`],
                 },
             }),
         );
