@@ -20,6 +20,7 @@ import { getImageIdFromDB } from "./initCreateServer";
 import { getGameFromDB } from "./games";
 import { buildGameConfigPayload, buildGameServerConfig } from "./gameConfig";
 import { getNewShutdownTime } from "./serverConfig";
+import { validateRestore } from "./configBackup";
 
 const VPC_ID = process.env.VPC_ID!;
 const SUBNET_ID = process.env.SUBNET_ID!;
@@ -100,6 +101,19 @@ export const createServer = async (user: User, params: any): Promise<APIGatewayP
     } catch (e: any) {
         return clientError(`Invalid configurations: ${e.message}`);
     }
+    // Optional backup to restore before the first start
+    const restoreBackupKey = params.restoreBackupKey;
+    if (restoreBackupKey !== undefined) {
+        try {
+            const restoreError = await validateRestore(restoreBackupKey, gameId);
+            if (restoreError) {
+                return clientError(restoreError);
+            }
+        } catch (e: any) {
+            console.error(`Failed to check backup: ${e.message}`);
+            return serverError("Failed to check backup");
+        }
+    }
     // Add server to DDB with conditional check
     const server: Server = {
         name: serverName,
@@ -160,7 +174,7 @@ export const createServer = async (user: User, params: any): Promise<APIGatewayP
             }
         }
         if (!res.errorMessage) {
-            const result = await startSetupWorkflow(server.name, res.instanceId, gameId, releaseVersion, await buildGameConfigPayload(server), false);
+            const result = await startSetupWorkflow(server.name, res.instanceId, gameId, releaseVersion, await buildGameConfigPayload(server), false, restoreBackupKey);
             if (result) {
                 // Workflow started. Update server table
                 try {

@@ -177,11 +177,20 @@ export class GnawsStack extends cdk.Stack {
                 resources: [this.backupBucket.arnForObjects("*/config-*.json")],
             }),
         );
-        // Needed to create temporary download links for restoring a backup
+        // Needed to list backups, read their configs and create temporary download links
+        backend.addToRolePolicy(
+            new iam.PolicyStatement({
+                actions: ["s3:ListBucket"],
+                resources: [this.backupBucket.bucketArn],
+            }),
+        );
         backend.addToRolePolicy(
             new iam.PolicyStatement({
                 actions: ["s3:GetObject"],
-                resources: [this.backupBucket.arnForObjects("*/backup-*.zip")],
+                resources: [
+                    this.backupBucket.arnForObjects("*/backup-*.zip"),
+                    this.backupBucket.arnForObjects("*/config-*.json"),
+                ],
             }),
         );
         // Setup workflow calls backend to create the download link. This is a separate policy because

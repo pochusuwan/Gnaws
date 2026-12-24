@@ -69,7 +69,7 @@ export const startWorkflow = async (serverName: string, instanceId: string, stat
     }
 };
 
-export const startSetupWorkflow = async (serverName: string, instanceId: string, gameId: string, releaseVersion: string | undefined, gameConfig: string | undefined, installOnly: boolean) => {
+export const startSetupWorkflow = async (serverName: string, instanceId: string, gameId: string, releaseVersion: string | undefined, gameConfig: string | undefined, installOnly: boolean, restoreBackupKey?: string) => {
     const cmd = new StartExecutionCommand({
         stateMachineArn: SETUP_SERVER_FUNCTION_ARN,
         input: JSON.stringify({
@@ -81,7 +81,8 @@ export const startSetupWorkflow = async (serverName: string, instanceId: string,
             serverTable: SERVER_TABLE,
             backendFunctionName: BACKEND_FUNCTION_NAME,
             installOnly,
-            gameConfig
+            gameConfig,
+            restoreBackupKey,
         }),
     });
     try {
