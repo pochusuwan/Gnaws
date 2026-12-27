@@ -60,3 +60,8 @@
 .createServerCreationOnly {
     background-color: var(--muted-bg);
 }
+
+.createServerWarning {
+    padding: 8px;
+    border: 1px solid orange;
+}

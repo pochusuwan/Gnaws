@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { useUser } from "../../hooks/useUser";
-import { type Configuration, type Game, type NetworkDataState, type Port, type TermsOfService } from "../../types";
+import {
+    type BackupConfig,
+    type Configuration,
+    type Game,
+    type NetworkDataState,
+    type Port,
+    type TermsOfService,
+} from "../../types";
 import type { GamesData } from "../../hooks/useGames";
 import "./CreateServerPage.css";
 import useApiCall from "../../hooks/useApiCall";
+import RestoreBackup, { type SelectedBackup } from "../../components/RestoreBackup/RestoreBackup";
 import { buildConfigHint, hasAdminPermission } from "../../utils";
 
 type CreateServerPageProps = {
@@ -19,6 +27,7 @@ type Terms = {
 
 // Create server with specific version of game bundle release. E.g. "infra-0.0.11_games-0.0.3"
 const VERSION_OVERRIDE: string | undefined = undefined;
+const BLANK_SERVER_ID = "_blank_server";
 
 export default function CreateServerPage(props: CreateServerPageProps) {
     const userRole = useUser().role;
@@ -29,6 +38,9 @@ export default function CreateServerPage(props: CreateServerPageProps) {
     const [storage, setStorage] = useState(4);
     const [ports, setPorts] = useState<Port[]>([]);
     const [customSubdomain, setCustomSubdomain] = useState("");
+    const [allowedUsers, setAllowedUsers] = useState("");
+    const [isRestoring, setIsRestoring] = useState(false);
+    const [selectedBackup, setSelectedBackup] = useState<SelectedBackup | null>(null);
     const [message, setMessage] = useState("");
     const [terms, setTerms] = useState<Terms[]>([]);
     const [configValues, setConfigValues] = useState<Record<string, string | number | boolean>>({});
@@ -41,17 +53,12 @@ export default function CreateServerPage(props: CreateServerPageProps) {
         }
     }, [userRole, props.loadGames]);
 
-    // Set initial game when games are loaded
-    useEffect(() => {
-        if (props.games.state === "Loaded" && game === "" && props.games.data.initialGame !== "") {
-            setGame(props.games.data.initialGame);
-            setVersion(props.games.data.version);
-        }
-    }, [props.games, game, setGame]);
-
-    const setDataFromGame = useCallback((game: Game) => {
-        setInstanceType(game.ec2.initialInstanceType ?? game.ec2.instanceType);
-        setStorage(game.ec2.storage);
+    // Fill the form with game defaults. Values from the backup config win
+    const fillForm = useCallback((game: Game, backupConfig?: BackupConfig) => {
+        setGame(game.id);
+        setInstanceType(backupConfig?.instanceType ?? game.ec2.initialInstanceType ?? game.ec2.instanceType);
+        setStorage(backupConfig?.storage ?? game.ec2.storage);
+        // Always use default ports. Custom ports are not supported
         setPorts(game.ec2.ports.map((p) => ({ ...p })));
         const terms = game.termsOfService ?? [];
         setTerms(terms.map((term) => ({ term, accepted: false })));
@@ -59,21 +66,55 @@ export default function CreateServerPage(props: CreateServerPageProps) {
         (game.configurations ?? []).forEach((c) => {
             if (c.default !== undefined) defaults[c.id] = c.default;
         });
-        setConfigValues(defaults);
+        setConfigValues({ ...defaults, ...backupConfig?.configurations });
     }, []);
 
-    // On game select change, set data
+    const fillFormWithInitialGame = useCallback(() => {
+        if (props.games.state !== "Loaded") return;
+        const initialGame = props.games.data.games[props.games.data.initialGame];
+        if (initialGame) fillForm(initialGame);
+    }, [props.games, fillForm]);
+
+    // Set initial game when games are loaded
     useEffect(() => {
-        if (props.games.state === "Loaded") {
-            const selectedGame = props.games.data.games[game];
-            if (selectedGame) {
-                setDataFromGame(selectedGame);
-            }
+        if (props.games.state === "Loaded" && game === "") {
+            fillFormWithInitialGame();
+            setVersion(props.games.data.version);
         }
-    }, [props.games, game, setDataFromGame]);
+    }, [props.games, game, fillFormWithInitialGame]);
 
     // Update states from UI
-    const onGameChange = useCallback((gameId: string) => setGame(gameId), [props.games, setGame]);
+    const onGameChange = (gameId: string) => {
+        if (props.games.state === "Loaded") fillForm(props.games.data.games[gameId]);
+    };
+
+    const stopRestoring = useCallback(() => {
+        setIsRestoring(false);
+        setSelectedBackup(null);
+        setAllowedUsers("");
+        fillFormWithInitialGame();
+    }, [fillFormWithInitialGame]);
+
+    const onBackupSelect = (selected: SelectedBackup | null) => {
+        setSelectedBackup(null);
+        setMessage("");
+        if (!selected || props.games.state !== "Loaded") return;
+
+        const { config } = selected;
+        if (config) {
+            const backupGame = props.games.data.games[config.gameId];
+            if (!backupGame) {
+                setMessage(`Game of this backup is not available: ${config.gameId}`);
+                return;
+            }
+            fillForm(backupGame, config);
+        } else {
+            // Game is unknown. User must select it
+            fillFormWithInitialGame();
+        }
+        setAllowedUsers(config?.allowedUsers ?? "");
+        setSelectedBackup(selected);
+    };
     // const addPortClick = useCallback(() => {
     //     setPorts([
     //         ...ports,
@@ -112,6 +153,14 @@ export default function CreateServerPage(props: CreateServerPageProps) {
     const createServerClick = useCallback(() => {
         if (serverName.length === 0) {
             setMessage("Server name is required");
+            return;
+        }
+        if (isRestoring && !selectedBackup) {
+            setMessage("Select a backup to restore");
+            return;
+        }
+        if (isRestoring && game === BLANK_SERVER_ID) {
+            setMessage("Select the game of this backup. Blank Server cannot be restored");
             return;
         }
         if (instanceType.length === 0) {
@@ -153,8 +202,23 @@ export default function CreateServerPage(props: CreateServerPageProps) {
             releaseVersion: VERSION_OVERRIDE ?? version,
             configurations: configValues,
             customSubdomain,
+            allowedUsers,
+            restoreBackupKey: selectedBackup?.backup.key,
         });
-    }, [configValues, serverName, game, instanceType, storage, ports, customSubdomain]);
+    }, [
+        configValues,
+        serverName,
+        game,
+        version,
+        instanceType,
+        storage,
+        ports,
+        customSubdomain,
+        allowedUsers,
+        isRestoring,
+        selectedBackup,
+        createServerCall,
+    ]);
 
     // Update states from create server response
     useEffect(() => {
@@ -162,14 +226,13 @@ export default function CreateServerPage(props: CreateServerPageProps) {
             setMessage("Success");
             if (props.games.state === "Loaded") {
                 setServerName("");
-                setGame(props.games.data.initialGame);
-                setDataFromGame(props.games.data.games[props.games.data.initialGame]);
+                stopRestoring();
                 props.refreshServer(createServerResponse.data.serverName);
             }
         } else if (createServerResponse.state === "Error") {
             setMessage(createServerResponse.error);
         }
-    }, [createServerResponse, props.games, props.refreshServer]);
+    }, [createServerResponse, props.games, props.refreshServer, stopRestoring]);
 
     if (!hasAdminPermission(userRole)) {
         return <div>No permission</div>;
@@ -182,9 +245,25 @@ export default function CreateServerPage(props: CreateServerPageProps) {
 
     const selectedGame = props.games.data.games[game];
     const allTermsAccepted = terms.every((t) => t.accepted);
+    const isCreating = createServerResponse.state === "Loading";
+    const backupConfig = selectedBackup?.config ?? undefined;
 
     return (
         <div className="createServerPage">
+            {isRestoring ? (
+                <RestoreBackup disabled={isCreating} onSelect={onBackupSelect} onCancel={stopRestoring} />
+            ) : (
+                <button className="createServerPageButton" disabled={isCreating} onClick={() => setIsRestoring(true)}>
+                    Restore Backup
+                </button>
+            )}
+            {selectedBackup && !selectedBackup.config && (
+                <div className="createServerWarning">
+                    This backup has no saved server config. Select the same game as the backup (Minecraft and Paper backups cannot be told
+                    apart), and enter the settings and allowed users again.
+                </div>
+            )}
+            <div className="createServerPageDivider"></div>
             <table className="createServerGrid">
                 <tbody>
                     <tr>
@@ -197,7 +276,7 @@ export default function CreateServerPage(props: CreateServerPageProps) {
                     <tr>
                         <td>Game:</td>
                         <td>
-                            <select value={game} onChange={(e) => onGameChange(e.target.value)}>
+                            <select value={game} disabled={backupConfig !== undefined} onChange={(e) => onGameChange(e.target.value)}>
                                 {Object.values(props.games.data.games).map((game) => (
                                     <option key={game.id} value={game.id}>
                                         {game.displayName}
@@ -225,6 +304,16 @@ export default function CreateServerPage(props: CreateServerPageProps) {
                         <td>
                             The server's IP address changes every time it starts. If you have a domain hosted in AWS Route 53, you can
                             assign a subdomain (e.g. mc.example.com) so players always connect using the same address.
+                        </td>
+                    </tr>
+                    <tr>
+                        <td>Allowed Users:</td>
+                        <td>
+                            <input type="text" value={allowedUsers} onChange={(e) => setAllowedUsers(e.target.value)} />
+                        </td>
+                        <td>
+                            Comma separated usernames who can start and stop this server. Leave empty to allow all users. Admins are always
+                            allowed.
                         </td>
                     </tr>
                     {/* <tr>
@@ -278,7 +367,12 @@ export default function CreateServerPage(props: CreateServerPageProps) {
                     <div className="createServerPageDivider"></div>
                 </>
             )}
-            <CreateServerConfigurations game={selectedGame} configValues={configValues} setConfigValues={setConfigValues} />
+            <CreateServerConfigurations
+                game={selectedGame}
+                configValues={configValues}
+                setConfigValues={setConfigValues}
+                backupConfig={backupConfig}
+            />
             {terms.length > 0 && (
                 <div>
                     <div>Accept Terms and Conditions:</div>
@@ -306,7 +400,7 @@ export default function CreateServerPage(props: CreateServerPageProps) {
             <button
                 className="createServerPageButton"
                 onClick={createServerClick}
-                disabled={createServerResponse.state === "Loading" || !allTermsAccepted}
+                disabled={isCreating || !allTermsAccepted}
             >
                 Create Server
             </button>
@@ -319,8 +413,9 @@ type CreateServerConfigurationsProps = {
     game: Game;
     configValues: Record<string, string | number | boolean>;
     setConfigValues: (values: Record<string, string | number | boolean>) => void;
+    backupConfig?: BackupConfig;
 };
-function CreateServerConfigurations({ game, configValues, setConfigValues }: CreateServerConfigurationsProps) {
+function CreateServerConfigurations({ game, configValues, setConfigValues, backupConfig }: CreateServerConfigurationsProps) {
     const configurations = game?.configurations ?? [];
     if (configurations.length === 0) return null;
 
@@ -339,12 +434,19 @@ function CreateServerConfigurations({ game, configValues, setConfigValues }: Cre
                     ))}
                     {createOnly.length > 0 && (
                         <tr className="createServerCreationOnlyHeader">
-                            <td colSpan={3}>Cannot be changed after creation:</td>
+                            <td colSpan={3}>Cannot be changed after creation{backupConfig && ". Saved values are locked to match the backup"}:</td>
                         </tr>
                     )}
 
                     {createOnly.map((c: Configuration) => (
-                        <ConfigurationInput key={c.id} config={c} value={configValues[c.id]} onChange={(v) => onChange(c.id, v)} />
+                        <ConfigurationInput
+                            key={c.id}
+                            config={c}
+                            value={configValues[c.id]}
+                            onChange={(v) => onChange(c.id, v)}
+                            // World settings must match the restored save
+                            disabled={backupConfig?.configurations[c.id] !== undefined}
+                        />
                     ))}
                 </tbody>
             </table>
@@ -357,8 +459,9 @@ type ConfigurationInputProps = {
     config: Configuration;
     value: string | number | boolean | undefined;
     onChange: (value: string | number | boolean) => void;
+    disabled?: boolean;
 };
-function ConfigurationInput({ config, value, onChange }: ConfigurationInputProps) {
+function ConfigurationInput({ config, value, onChange, disabled }: ConfigurationInputProps) {
     if (config.type === "boolean") {
         return (
             <tr className={config.isCreationOnly ? "createServerCreationOnly" : undefined}>
@@ -368,6 +471,7 @@ function ConfigurationInput({ config, value, onChange }: ConfigurationInputProps
                         id={config.id}
                         style={{ justifySelf: "start" }}
                         type="checkbox"
+                        disabled={disabled}
                         checked={(value as boolean) ?? config.default}
                         onChange={(e) => onChange(e.target.checked)}
                     />
@@ -383,7 +487,12 @@ function ConfigurationInput({ config, value, onChange }: ConfigurationInputProps
             <tr className={config.isCreationOnly ? "createServerCreationOnly" : undefined}>
                 <td>{config.displayName}:</td>
                 <td>
-                    <select id={config.id} value={(value as string) ?? config.default} onChange={(e) => onChange(e.target.value)}>
+                    <select
+                        id={config.id}
+                        disabled={disabled}
+                        value={(value as string) ?? config.default}
+                        onChange={(e) => onChange(e.target.value)}
+                    >
                         {config.values.map((v) => (
                             <option key={v} value={v}>
                                 {v}
@@ -404,6 +513,7 @@ function ConfigurationInput({ config, value, onChange }: ConfigurationInputProps
                 <input
                     id={config.id}
                     type={config.type === "numeric" ? "number" : "text"}
+                    disabled={disabled}
                     value={(value as string | number) ?? config.default ?? ""}
                     onChange={(e) => onChange(config.type === "numeric" ? parseFloat(e.target.value) : e.target.value)}
                 />

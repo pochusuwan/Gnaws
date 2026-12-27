@@ -25,7 +25,7 @@ export function clientError(message: string): APIGatewayProxyResult {
     return response(400, { error: message })
 };
 
-export function success(body: any): APIGatewayProxyResult {
+export function success<T>(body: T): APIGatewayProxyResult {
     return response(200, body)
 }
 

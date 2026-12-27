@@ -136,3 +136,34 @@ export type Game = {
     supportServerCommand?: boolean;
     configurations?: Configuration[];
 };
+
+export type Backup = {
+    key: string;
+    serverName: string;
+    createdAt: string;
+};
+
+// Server config saved with backups.
+// Ports are not saved because games always use the default ports from gnaws-game.json
+export type BackupConfig = {
+    schemaVersion: number;
+    savedAt: string;
+    serverName: string;
+    gameId: string;
+    releaseVersion?: string;
+    instanceType?: string;
+    storage?: number;
+    customSubdomain?: string;
+    allowedUsers?: string;
+    // Config id to value, the same format as the createServer request
+    configurations: Record<string, string | number | boolean>;
+};
+
+export type ListBackupsResponse = {
+    backups: Backup[];
+};
+
+export type GetBackupConfigResponse = {
+    // Null for backups created before config saving was added
+    config: BackupConfig | null;
+};

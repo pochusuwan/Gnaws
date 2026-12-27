@@ -1,7 +1,7 @@
 import { APIGatewayProxyResult } from "aws-lambda";
 import { GetObjectCommand, HeadObjectCommand, paginateListObjectsV2, PutObjectCommand } from "@aws-sdk/client-s3";
 import { s3Client } from "./clients";
-import { Server } from "./types";
+import { Backup, BackupConfig, GetBackupConfigResponse, ListBackupsResponse, Server } from "./types";
 import { ROLE_ADMIN, ROLE_OWNER, User } from "./users";
 import { clientError, forbidden, serverError, success } from "./util";
 
@@ -10,31 +10,11 @@ const SCHEMA_VERSION = 1;
 // <serverName>/backup-2026-12-22_18-30-00.zip. Time is UTC. Created by backup_server.sh
 const BACKUP_KEY_PATTERN = /^([a-zA-Z0-9_-]+)\/backup-(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})\.zip$/;
 
-export type Backup = {
-    key: string;
-    serverName: string;
-    createdAt: string;
-};
-
-export type ServerConfigBackup = {
-    schemaVersion: number;
-    savedAt: string;
-    serverName: string;
-    gameId: string;
-    releaseVersion?: string;
-    instanceType?: string;
-    storage?: number;
-    customSubdomain?: string;
-    allowedUsers?: string;
-    // Config id to value, the same format as the createServer request
-    configurations: Record<string, string | number | boolean>;
-};
-
-export function buildServerConfigBackup(server: Server, savedAt: Date): ServerConfigBackup {
+export function buildServerConfigBackup(server: Server, savedAt: Date): BackupConfig {
     if (!server.game?.id) {
         throw new Error("Missing game id");
     }
-    const configurations: ServerConfigBackup["configurations"] = {};
+    const configurations: BackupConfig["configurations"] = {};
     for (const config of server.game.configurations ?? []) {
         if (config.value !== undefined && config.value !== null) {
             configurations[config.id] = config.value;
@@ -135,7 +115,7 @@ export async function backupExists(backup: Backup): Promise<boolean> {
 /**
  * Returns null for backups created before config saving was added.
  */
-export async function getConfigForBackup(backup: Backup): Promise<ServerConfigBackup | null> {
+export async function getConfigForBackup(backup: Backup): Promise<BackupConfig | null> {
     const configKeys = await listKeys(`${backup.serverName}/config-`);
     const configKey = findConfigKeyForBackup(configKeys, backup);
     if (!configKey) return null;
@@ -154,7 +134,7 @@ export async function listBackups(user: User): Promise<APIGatewayProxyResult> {
         const keys = await listKeys();
         const backups = keys.map(parseBackupKey).filter((backup) => backup !== null);
         backups.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-        return success({ backups });
+        return success<ListBackupsResponse>({ backups });
     } catch (e: any) {
         console.error(`Failed to list backups: ${e.message}`);
         return serverError("Failed to list backups");
@@ -173,7 +153,7 @@ export async function getBackupConfig(user: User, params: any): Promise<APIGatew
         return clientError("Invalid backupKey");
     }
     try {
-        return success({ config: await getConfigForBackup(backup) });
+        return success<GetBackupConfigResponse>({ config: await getConfigForBackup(backup) });
     } catch (e: any) {
         console.error(`Failed to get config for backup ${backup.key}: ${e.message}`);
         return serverError("Failed to get backup config");

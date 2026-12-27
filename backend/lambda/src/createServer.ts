@@ -19,7 +19,7 @@ import { startSetupWorkflow } from "./workflows";
 import { getImageIdFromDB } from "./initCreateServer";
 import { getGameFromDB } from "./games";
 import { buildGameConfigPayload, buildGameServerConfig } from "./gameConfig";
-import { getNewShutdownTime } from "./serverConfig";
+import { getNewShutdownTime, parseAllowedUsers } from "./serverConfig";
 import { validateRestore } from "./configBackup";
 
 const VPC_ID = process.env.VPC_ID!;
@@ -82,6 +82,13 @@ export const createServer = async (user: User, params: any): Promise<APIGatewayP
     } else {
         customSubdomain = undefined;
     }
+    // Optional comma separated usernames. Empty means all users
+    const allowedUsers = parseAllowedUsers(params.allowedUsers ?? "");
+    if (allowedUsers === null) {
+        return clientError("Invalid username in allowedUsers");
+    }
+    // Games always use the default ports from gnaws-game.json. The frontend sends them unchanged.
+    // Custom ports are not supported: some games use multiple ports, and game scripts expect the defaults.
     const ports = params.ports
         .map((p: any) => {
             const port = p.port;
@@ -127,7 +134,8 @@ export const createServer = async (user: User, params: any): Promise<APIGatewayP
             configurations
         },
         configuration: {
-            customSubdomain
+            customSubdomain,
+            allowedUsers
         }
     };
     try {
