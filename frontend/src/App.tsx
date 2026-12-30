@@ -6,6 +6,7 @@ import ServerPage from "./pages/ServerPage/ServerPage.tsx";
 import UserPage from "./pages/UserPage/UserPage.tsx";
 import CreateServerPage from "./pages/CreateServerPage/CreateServerPage.tsx";
 import { useServers } from "./hooks/useServers.ts";
+import { useShutdownAlerts } from "./hooks/useShutdownAlerts.ts";
 import { useUsers } from "./hooks/useUsers.ts";
 import { UserContext } from "./hooks/useUser.ts";
 import { useGames } from "./hooks/useGames.ts";
@@ -23,10 +24,12 @@ export default function App() {
     const [page, setPage] = useState(SERVERS_PAGE);
     const [user, setUser] = useState<User | null>(null);
     const { servers, refreshServer, replaceServerData } = useServers(user);
-    const { users, loadUsers, updateUsers } = useUsers(user);
+    const { users, loadUsers, updateUsers, addUser, regeneratePin } = useUsers(user);
     const { games, loadGames } = useGames(user);
     const { call: checkNewReleaseCall, state: checkNewReleaseState } = useApiCall<{ hasInfraUpdate: boolean }>("checkNewRelease");
     const hasUpdate = checkNewReleaseState.state === "Loaded" && checkNewReleaseState.data.hasInfraUpdate;
+
+    useShutdownAlerts(servers);
 
     useEffect(() => {
         if (user !== null) {
@@ -47,7 +50,9 @@ export default function App() {
                     <LoggedIn clearUser={() => setUser(null)} hasUpdate={hasUpdate} />
                     <PageSelector pages={PAGES} current={page} onSelect={setPage} />
                     {page === SERVERS_PAGE && <ServerPage servers={servers} refreshServer={refreshServer} replaceServerData={replaceServerData} />}
-                    {page === USERS_PAGE && <UserPage users={users} loadUsers={loadUsers} updateUsers={updateUsers} />}
+                    {page === USERS_PAGE && (
+                        <UserPage users={users} loadUsers={loadUsers} updateUsers={updateUsers} addUser={addUser} regeneratePin={regeneratePin} />
+                    )}
                     {page === CREATE_SERVER_PAGE && <CreateServerPage games={games} loadGames={loadGames} refreshServer={refreshServer} />}
                 </div>
             </MetricsProvider>

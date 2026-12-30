@@ -1,7 +1,7 @@
 import { APIGatewayProxyEventV2, APIGatewayProxyResult } from "aws-lambda";
 import { Request } from "./types";
-import { getInviteCode, getUserFromJwt, login, logout, randomizeInviteCode } from "./auth";
-import { getUsers, updateUsers } from "./users";
+import { getUserFromJwt, login, logout } from "./auth";
+import { addUser, getUsers, regeneratePin, updateUsers } from "./users";
 import { getServers, serverAction } from "./servers";
 import { createServer } from "./createServer";
 import { initCreateServer } from "./initCreateServer";
@@ -10,6 +10,8 @@ import { checkForNewRelease } from "./versioning";
 import { EC2_STATE_EVENT, handleEc2StateChangeEvent, watchdogEvent } from "./eventBridge";
 import { getGame } from "./games";
 import { saveGameConfig } from "./gameConfig";
+import { getBackupConfig, listBackups } from "./configBackup";
+import { CREATE_RESTORE_URL_EVENT, createRestoreUrl } from "./createRestoreUrl";
 
 const MAX_BODY = 10_000;
 const LOGIN_TYPE = "login";
@@ -21,10 +23,12 @@ const CREATE_SERVER_TYPE = "createServer";
 const SERVER_ACTION_TYPE = "serverAction";
 const INIT_CRATE_SERVER_TYPE = "initCreateServer";
 const CHECK_NEW_RELEASE_TYPE = "checkNewRelease";
-const GET_INVITE_CODE = "getInviteCode";
 const GET_GAME = "getGame";
 const SAVE_GAME_CONFIG = "saveGameConfig";
-const RANDOM_INVITE_CODE = "randomizeInviteCode";
+const ADD_USER_TYPE = "addUser";
+const REGENERATE_PIN_TYPE = "regeneratePin";
+const LIST_BACKUPS_TYPE = "listBackups";
+const GET_BACKUP_CONFIG_TYPE = "getBackupConfig";
 const ALLOWED_REQUESTS = [
     LOGIN_TYPE,
     LOGOUT_TYPE,
@@ -35,18 +39,23 @@ const ALLOWED_REQUESTS = [
     INIT_CRATE_SERVER_TYPE,
     CREATE_SERVER_TYPE,
     CHECK_NEW_RELEASE_TYPE,
-    GET_INVITE_CODE,
-    RANDOM_INVITE_CODE,
     GET_GAME,
     SAVE_GAME_CONFIG,
+    ADD_USER_TYPE,
+    REGENERATE_PIN_TYPE,
+    LIST_BACKUPS_TYPE,
+    GET_BACKUP_CONFIG_TYPE,
 ];
 
-export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResult> => {
+export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResult | { url: string }> => {
     if ((event as any).type === "GnawsWatchdog") {
         return await watchdogEvent();
     }
     if ((event as any)?.["detail-type"] === EC2_STATE_EVENT) {
         return await handleEc2StateChangeEvent(event);
+    }
+    if ((event as any).type === CREATE_RESTORE_URL_EVENT) {
+        return await createRestoreUrl((event as any).restoreBackupKey);
     }
     let requestType, params;
     const request = parseRequest(event.body);
@@ -87,11 +96,11 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
     if (requestType === UPDATE_USERS_TYPE) {
         return await updateUsers(user, params);
     }
-    if (requestType === GET_INVITE_CODE) {
-        return await getInviteCode(user, params);
+    if (requestType === ADD_USER_TYPE) {
+        return await addUser(user, params);
     }
-    if (requestType === RANDOM_INVITE_CODE) {
-        return await randomizeInviteCode(user, params);
+    if (requestType === REGENERATE_PIN_TYPE) {
+        return await regeneratePin(user, params);
     }
     if (requestType === GET_SERVERS_TYPE) {
         return await getServers(user, params);
@@ -113,6 +122,12 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
     }
     if (requestType === SAVE_GAME_CONFIG) {
         return await saveGameConfig(user, params);
+    }
+    if (requestType === LIST_BACKUPS_TYPE) {
+        return await listBackups(user);
+    }
+    if (requestType === GET_BACKUP_CONFIG_TYPE) {
+        return await getBackupConfig(user, params);
     }
 
     return {

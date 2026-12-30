@@ -5,11 +5,28 @@
     gap: 8px;
 }
 
+.userTableHeader {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+}
+
 .userRow {
     display: flex;
     flex-direction: row;
     padding-top: 4px;
     padding-bottom: 4px;
+}
+
+.userRowEditing {
+    background-color: #d4edda;
+}
+
+@media (prefers-color-scheme: dark) {
+    .userRowEditing {
+        background-color: #1a3a2a;
+    }
 }
 
 .userValue {
@@ -18,7 +35,7 @@
     width: 150px;
 }
 
-.inviteCodeRow {
+.addUserRow {
     display: flex;
     flex-direction: row;
     gap: 16px;

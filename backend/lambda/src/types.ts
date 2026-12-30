@@ -25,6 +25,7 @@ export type Server = {
         status?: string;
         ipAddress?: string;
         message?: string;
+        storage?: number; // EBS volume size in GiB
     };
     status?: {
         status?: string;
@@ -47,6 +48,7 @@ export type Server = {
         autoShutdownMinute?: number;
         scheduledShutdownDisabled?: boolean;
         customSubdomain?: string;
+        allowedUsers?: string;
     };
     scheduledShutdown?: {
         shutdownTime?: string;
@@ -61,7 +63,8 @@ export type Server = {
         startedAt?: number;
         lastCompletedAt?: number;
         entries?: MetricEntry[];
-    }
+    };
+    userCanAct?: boolean;
 };
 
 export type MetricEntry = {
@@ -132,4 +135,35 @@ export type Game = {
     messages?: Message[];
     supportServerCommand?: boolean;
     configurations?: Configuration[];
+};
+
+export type Backup = {
+    key: string;
+    serverName: string;
+    createdAt: string;
+};
+
+// Server config saved with backups.
+// Ports are not saved because games always use the default ports from gnaws-game.json
+export type BackupConfig = {
+    schemaVersion: number;
+    savedAt: string;
+    serverName: string;
+    gameId: string;
+    releaseVersion?: string;
+    instanceType?: string;
+    storage?: number;
+    customSubdomain?: string;
+    allowedUsers?: string;
+    // Config id to value, the same format as the createServer request
+    configurations: Record<string, string | number | boolean>;
+};
+
+export type ListBackupsResponse = {
+    backups: Backup[];
+};
+
+export type GetBackupConfigResponse = {
+    // Null for backups created before config saving was added
+    config: BackupConfig | null;
 };

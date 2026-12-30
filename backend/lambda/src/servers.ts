@@ -29,10 +29,12 @@ import {
     getNewShutdownTime,
     toggleScheduledShutdown,
     setServerCustomSubdomain,
+    setAllowedUsers,
 } from "./serverConfig";
 import { getStoredLatestVersion } from "./versioning";
 import { buildGameConfigPayload, buildGameServerConfigForReinstall } from "./gameConfig";
 import { getGames } from "./games";
+import { trySaveServerConfig } from "./configBackup";
 
 const BACKUP_BUCKET_NAME = process.env.BACKUP_BUCKET_NAME!;
 
@@ -58,6 +60,7 @@ const ACTION_ADD_HOUR = "add_hour";
 const ACTION_GET_MONITORING_METRICS = "get_monitoring_metrics";
 const ACTION_SET_CUSTOM_SUBDOMAIN = "set_custom_subdomain";
 const ACTION_REINSTALL = "reinstall";
+const ACTION_SET_ALLOWED_USERS = "set_allowed_users";
 
 const ALL_USERS = [ROLE_OWNER, ROLE_ADMIN, ROLE_USER];
 const ADMIN_USERS = [ROLE_OWNER, ROLE_ADMIN];
@@ -79,6 +82,7 @@ const SERVER_ACTIONS: { [action: string]: string[] } = {
     [ACTION_GET_MONITORING_METRICS]: ADMIN_USERS,
     [ACTION_SET_CUSTOM_SUBDOMAIN]: ADMIN_USERS,
     [ACTION_REINSTALL]: ADMIN_USERS,
+    [ACTION_SET_ALLOWED_USERS]: ADMIN_USERS,
 };
 
 export const getServers = async (user: User, params: any): Promise<APIGatewayProxyResult> => {
@@ -106,7 +110,7 @@ export const getServers = async (user: User, params: any): Promise<APIGatewayPro
     }
 
     if (!refreshStatus) {
-        return success({ servers: servers.map((s) => sanatizeServer(s, user.role === ROLE_ADMIN || user.role === ROLE_OWNER)) });
+        return success({ servers: servers.map((s) => sanatizeServer(s, user)) });
     }
 
     const now = new Date();
@@ -141,7 +145,7 @@ export const getServers = async (user: User, params: any): Promise<APIGatewayPro
     if (!isSuccess) {
         return serverError("Failed to get servers status");
     }
-    return success({ servers: servers.map((s) => sanatizeServer(s, user.role === ROLE_ADMIN || user.role === ROLE_OWNER)) });
+    return success({ servers: servers.map((s) => sanatizeServer(s, user)) });
 };
 
 export const getAllServersFromDB = async (): Promise<Server[]> => {
@@ -196,6 +200,18 @@ export const serverAction = async (user: User, params: any): Promise<APIGatewayP
     if (!server) {
         return clientError("Server not found");
     }
+
+    // For actions available to all users, enforce the per-server allowedUsers restriction for regular users
+    if (SERVER_ACTIONS[action]?.includes(ROLE_USER) && user.role === ROLE_USER) {
+        const allowedUsers = server.configuration?.allowedUsers;
+        if (allowedUsers) {
+            const allowedList = allowedUsers.split(",").map((u) => u.trim()).filter((u) => u.length > 0);
+            if (allowedList.length > 0 && !allowedList.includes(user.username)) {
+                return forbidden();
+            }
+        }
+    }
+
     const instanceId = server.ec2?.instanceId;
     if (!instanceId) {
         return serverError("Server has no instance id");
@@ -234,6 +250,9 @@ export const serverAction = async (user: User, params: any): Promise<APIGatewayP
     if (action === ACTION_SET_CUSTOM_SUBDOMAIN) {
         return setServerCustomSubdomain(server, params.subdomain);
     }
+    if (action === ACTION_SET_ALLOWED_USERS) {
+        return setAllowedUsers(server, params.allowedUsers);
+    }
 
     // Acquire lock
     try {
@@ -244,6 +263,18 @@ export const serverAction = async (user: User, params: any): Promise<APIGatewayP
         } else {
             console.error(`Failed to get workflow lock: ${e.message}`);
             return serverError("Failed to get workflow lock");
+        }
+    }
+
+    let startedMessage = "Started";
+    if (action === ACTION_BACKUP || action === ACTION_TERMINATE || (action === ACTION_STOP && shouldBackup)) {
+        const configSaved = await trySaveServerConfig(server);
+        if (!configSaved && action === ACTION_STOP) {
+            // Still stop the server to avoid running cost
+            startedMessage = "Started, but failed to back up server config";
+        } else if (!configSaved) {
+            await removeWorkflowLock(instanceId);
+            return serverError(`Failed to back up server config. ${action} was not started`);
         }
     }
 
@@ -334,9 +365,9 @@ export const serverAction = async (user: User, params: any): Promise<APIGatewayP
             },
         });
     } catch (e) {
-        return success({ message: "Started" });
+        return success({ message: startedMessage });
     }
-    return success({ message: "Started" });
+    return success({ message: startedMessage });
 };
 
 export const aquireWorkflowLock = async (resourceId: string, action: string) => {
@@ -479,13 +510,17 @@ const sendServerCommand = async (server: Server, instanceId: string, command: an
     if (typeof command !== "string" || command.length < 1 || command.length > 128) {
         return clientError("Invalid command. Must be between 1 to 128 characters");
     }
+    // The command is passed as a single-quoted argument to a root shell via SSM. Escape any
+    // single quote (close quote, escaped quote, reopen quote) so the command cannot break out
+    // of the quotes and run arbitrary shell. write_server_stdin.sh then writes it to the game.
+    const escapedCommand = command.replace(/'/g, "'\\''");
     try {
         const response = await ssmClient.send(
             new SendCommandCommand({
                 InstanceIds: [instanceId],
                 DocumentName: "AWS-RunShellScript",
                 Parameters: {
-                    commands: [`/opt/gnaws/entrypoints/write_server_stdin.sh '${command}'`],
+                    commands: [`/opt/gnaws/entrypoints/write_server_stdin.sh '${escapedCommand}'`],
                 },
             }),
         );
@@ -504,6 +539,10 @@ const increaseStorage = async (server: Server, storage: any): Promise<APIGateway
     // Storage size in GiB
     if (typeof storage !== "number" || storage < 4 || storage > 128) {
         return clientError("Invalid storage size");
+    }
+    const currentStorage = server.ec2?.storage;
+    if (typeof currentStorage === "number" && storage <= currentStorage) {
+        return clientError(`Storage must be greater than the current ${currentStorage} GiB`);
     }
 
     try {
@@ -524,6 +563,9 @@ const increaseStorage = async (server: Server, storage: any): Promise<APIGateway
                 Size: storage,
             }),
         );
+        await updateServerAttributes(server.name, {
+            ec2: { ...server.ec2, storage },
+        });
         return success({ message: "Storage increase initiated" });
     } catch (e: any) {
         return serverError(`Failed to increase storage: ${e.message || "Unknown error"}`);

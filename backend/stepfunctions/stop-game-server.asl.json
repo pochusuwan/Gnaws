@@ -13,6 +13,10 @@
         }
       },
       "ResultPath": "$.meta",
+      "Assign": {
+        "status": "success",
+        "message": "Stopped game server"
+      },
       "Next": "DescribeEC2"
     },
     "DescribeEC2Fail": {
@@ -55,13 +59,14 @@
       },
       "Next": "WriteToServerDDB"
     },
-    "Success": {
+    "BackupFailed": {
+      "Comment": "Still stop the instance to avoid running cost. The save remains on the instance volume",
       "Type": "Pass",
       "Assign": {
-        "status": "success",
-        "message": "Stopped game server"
+        "status": "failed",
+        "message": "Server stopped but backup failed. Do not terminate without a backup"
       },
-      "Next": "WriteToServerDDB"
+      "Next": "StopInstance"
     },
     "WriteToServerDDB": {
       "QueryLanguage": "JSONata",
@@ -333,6 +338,13 @@
         }
       },
       "ResultPath": "$.command",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.backupError",
+          "Next": "BackupFailed"
+        }
+      ],
       "Next": "WaitForBackup"
     },
     "WaitForBackup": {
@@ -348,6 +360,13 @@
         "InstanceId.$": "$.instanceId"
       },
       "ResultPath": "$.commandResult",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.backupError",
+          "Next": "BackupFailed"
+        }
+      ],
       "Next": "IncrementBackupCheck"
     },
     "IncrementBackupCheck": {
@@ -362,19 +381,31 @@
       "Type": "Choice",
       "Choices": [
         {
-          "Variable": "$.commandResult.Status",
-          "StringMatches": "Failed",
-          "Next": "StopInstance"
+          "Or": [
+            {
+              "Variable": "$.commandResult.Status",
+              "StringEquals": "Failed"
+            },
+            {
+              "Variable": "$.commandResult.Status",
+              "StringEquals": "TimedOut"
+            },
+            {
+              "Variable": "$.commandResult.Status",
+              "StringEquals": "Cancelled"
+            }
+          ],
+          "Next": "BackupFailed"
         },
         {
-          "Variable": "$.commandResult.StandardOutputContent",
-          "StringMatches": "*Success\n",
+          "Variable": "$.commandResult.Status",
+          "StringEquals": "Success",
           "Next": "StopInstance"
         },
         {
           "Variable": "$.meta.backupCheck.val",
           "NumericGreaterThanEquals": 60,
-          "Next": "StopInstance"
+          "Next": "BackupFailed"
         }
       ],
       "Default": "WaitForBackup"
@@ -386,7 +417,7 @@
         "InstanceIds.$": "States.Array($.instanceId)"
       },
       "ResultPath": "$.ec2",
-      "Next": "Success"
+      "Next": "WriteToServerDDB"
     }
   }
 }

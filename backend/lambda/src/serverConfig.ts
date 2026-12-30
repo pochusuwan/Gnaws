@@ -114,6 +114,37 @@ export async function changeInstanceType(server: Server, instanceType: any): Pro
     }
 }
 
+/**
+ * Returns trimmed comma separated usernames, or null if invalid. Empty means no restriction.
+ */
+export function parseAllowedUsers(allowedUsers: unknown): string | null {
+    if (typeof allowedUsers !== "string") return null;
+    const trimmed = allowedUsers.trim();
+    if (trimmed.length === 0) return "";
+    const usernames = trimmed.split(",").map((username) => username.trim());
+    const allValid = usernames.every((username) => /^[a-zA-Z0-9]+$/.test(username));
+    return allValid ? trimmed : null;
+}
+
+export async function setAllowedUsers(server: Server, allowedUsers: any): Promise<APIGatewayProxyResult> {
+    try {
+        const parsedAllowedUsers = parseAllowedUsers(allowedUsers);
+        if (parsedAllowedUsers === null) {
+            return clientError("Invalid username in allowedUsers");
+        }
+        await updateServerAttributes(server.name, {
+            configuration: {
+                ...server.configuration,
+                allowedUsers: parsedAllowedUsers,
+            },
+        });
+        return success({ message: "success" });
+    } catch (e: any) {
+        console.error(`Failed to set allowed users ${e.message}`);
+        return serverError("Failed to set allowed users");
+    }
+}
+
 export async function createRoute53RecordForServer(server: Server): Promise<void> {
     try {
         const subdomain = server.configuration?.customSubdomain;

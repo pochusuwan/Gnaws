@@ -14,6 +14,7 @@ const GET_SERVER_STATUS_FUNCTION_ARN = process.env.GET_SERVER_STATUS_FUNCTION_AR
 const SERVER_TABLE = process.env.SERVER_TABLE_NAME!;
 const WORKFLOW_TABLE = process.env.WORKFLOW_TABLE_NAME!;
 const BACKUP_BUCKET_NAME = process.env.BACKUP_BUCKET_NAME!;
+const BACKEND_FUNCTION_NAME = process.env.AWS_LAMBDA_FUNCTION_NAME!;
 
 export const getServerStatusWorkflow = async (serverName: string, instanceId: string) => {
     const cmd = new StartExecutionCommand({
@@ -68,7 +69,7 @@ export const startWorkflow = async (serverName: string, instanceId: string, stat
     }
 };
 
-export const startSetupWorkflow = async (serverName: string, instanceId: string, gameId: string, releaseVersion: string | undefined, gameConfig: string | undefined, installOnly: boolean) => {
+export const startSetupWorkflow = async (serverName: string, instanceId: string, gameId: string, releaseVersion: string | undefined, gameConfig: string | undefined, installOnly: boolean, restoreBackupKey?: string) => {
     const cmd = new StartExecutionCommand({
         stateMachineArn: SETUP_SERVER_FUNCTION_ARN,
         input: JSON.stringify({
@@ -78,8 +79,10 @@ export const startSetupWorkflow = async (serverName: string, instanceId: string,
             releaseVersion,
             workflowTable: WORKFLOW_TABLE,
             serverTable: SERVER_TABLE,
+            backendFunctionName: BACKEND_FUNCTION_NAME,
             installOnly,
-            gameConfig
+            gameConfig,
+            restoreBackupKey,
         }),
     });
     try {
