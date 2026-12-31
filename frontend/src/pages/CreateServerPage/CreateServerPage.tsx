@@ -17,7 +17,7 @@ import { buildConfigHint, hasAdminPermission } from "../../utils";
 type CreateServerPageProps = {
     games: NetworkDataState<GamesData>;
     loadGames: () => void;
-    refreshServer: (serverName: string) => void;
+    onServerCreated: (serverName: string) => void;
 };
 
 type Terms = {
@@ -88,12 +88,16 @@ export default function CreateServerPage(props: CreateServerPageProps) {
         if (props.games.state === "Loaded") fillForm(props.games.data.games[gameId]);
     };
 
-    const stopRestoring = useCallback(() => {
-        setIsRestoring(false);
-        setSelectedBackup(null);
-        setAllowedUsers("");
-        fillFormWithInitialGame();
-    }, [fillFormWithInitialGame]);
+    const onRestoreToggle = (checked: boolean) => {
+        setIsRestoring(checked);
+        setMessage("");
+        if (!checked) {
+            // Clear values filled from the backup
+            setSelectedBackup(null);
+            setAllowedUsers("");
+            fillFormWithInitialGame();
+        }
+    };
 
     const onBackupSelect = (selected: SelectedBackup | null) => {
         setSelectedBackup(null);
@@ -220,19 +224,14 @@ export default function CreateServerPage(props: CreateServerPageProps) {
         createServerCall,
     ]);
 
-    // Update states from create server response
+    // Handle create server response. This page closes on success
     useEffect(() => {
         if (createServerResponse.state === "Loaded") {
-            setMessage("Success");
-            if (props.games.state === "Loaded") {
-                setServerName("");
-                stopRestoring();
-                props.refreshServer(createServerResponse.data.serverName);
-            }
+            props.onServerCreated(createServerResponse.data.serverName);
         } else if (createServerResponse.state === "Error") {
             setMessage(createServerResponse.error);
         }
-    }, [createServerResponse, props.games, props.refreshServer, stopRestoring]);
+    }, [createServerResponse, props.onServerCreated]);
 
     if (!hasAdminPermission(userRole)) {
         return <div>No permission</div>;
@@ -250,20 +249,6 @@ export default function CreateServerPage(props: CreateServerPageProps) {
 
     return (
         <div className="createServerPage">
-            {isRestoring ? (
-                <RestoreBackup disabled={isCreating} onSelect={onBackupSelect} onCancel={stopRestoring} />
-            ) : (
-                <button className="createServerPageButton" disabled={isCreating} onClick={() => setIsRestoring(true)}>
-                    Restore Backup
-                </button>
-            )}
-            {selectedBackup && !selectedBackup.config && (
-                <div className="createServerWarning">
-                    This backup has no saved server config. Select the same game as the backup (Minecraft and Paper backups cannot be told
-                    apart), and enter the settings and allowed users again.
-                </div>
-            )}
-            <div className="createServerPageDivider"></div>
             <table className="createServerGrid">
                 <tbody>
                     <tr>
@@ -286,6 +271,32 @@ export default function CreateServerPage(props: CreateServerPageProps) {
                         </td>
                         <td>Select game to install</td>
                     </tr>
+                    <tr>
+                        <td>
+                            <label htmlFor="restoreBackup">Restore Backup:</label>
+                        </td>
+                        <td>
+                            <input
+                                id="restoreBackup"
+                                type="checkbox"
+                                checked={isRestoring}
+                                disabled={isCreating}
+                                onChange={(e) => onRestoreToggle(e.target.checked)}
+                            />
+                        </td>
+                        <td>Create this server from an existing backup</td>
+                    </tr>
+                    {isRestoring && <RestoreBackup disabled={isCreating} onSelect={onBackupSelect} />}
+                    {selectedBackup && !selectedBackup.config && (
+                        <tr>
+                            <td colSpan={3}>
+                                <div className="createServerWarning">
+                                    This backup doesn't have a saved server config. Select the game this backup came from, then re-enter the
+                                    server settings. Minecraft and Paper backups look the same, so make sure to select the right one.
+                                </div>
+                            </td>
+                        </tr>
+                    )}
                     <tr>
                         <td>Instance Type:</td>
                         <td>

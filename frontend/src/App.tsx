@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import "./App.css";
 import { type User } from "./types";
 import LoginForm, { LoggedIn } from "./components/Login/Login.tsx";
@@ -40,6 +40,14 @@ export default function App() {
         }
     }, [user]);
 
+    const onServerCreated = useCallback(
+        (serverName: string) => {
+            refreshServer(serverName);
+            setPage(SERVERS_PAGE);
+        },
+        [refreshServer],
+    );
+
     if (!user) {
         return <LoginForm setUser={setUser} />;
     }
@@ -53,7 +61,7 @@ export default function App() {
                     {page === USERS_PAGE && (
                         <UserPage users={users} loadUsers={loadUsers} updateUsers={updateUsers} addUser={addUser} regeneratePin={regeneratePin} />
                     )}
-                    {page === CREATE_SERVER_PAGE && <CreateServerPage games={games} loadGames={loadGames} refreshServer={refreshServer} />}
+                    {page === CREATE_SERVER_PAGE && <CreateServerPage games={games} loadGames={loadGames} onServerCreated={onServerCreated} />}
                 </div>
             </MetricsProvider>
         </UserContext.Provider>

@@ -178,6 +178,10 @@ export type BackupConfig = {
     configurations: Record<string, string | number | boolean>;
 };
 
+export type ListBackupServersResponse = {
+    serverNames: string[];
+};
+
 export type ListBackupsResponse = {
     backups: Backup[];
 };

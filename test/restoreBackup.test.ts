@@ -3,6 +3,7 @@ import {
     findConfigKeyForBackup,
     getBackupConfig,
     listBackups,
+    listBackupServers,
     parseBackupKey,
     validateRestore,
 } from "../backend/lambda/src/configBackup";
@@ -16,11 +17,19 @@ const CONFIG_KEY = "Pal1/config-2026-12-22T18-29-50-123Z.json";
 // Fake bucket. Object key to content
 function mockBucket(objects: Record<string, string>) {
     return jest.spyOn(s3Client, "send").mockImplementation(async (command: any) => {
-        const { Key, Prefix } = command.input;
+        const { Key, Prefix, Delimiter } = command.input;
         const type = command.constructor.name;
         if (type === "ListObjectsV2Command") {
-            const keys = Object.keys(objects).filter((key) => key.startsWith(Prefix ?? ""));
-            return { Contents: keys.map((key) => ({ Key: key })) };
+            const prefix = Prefix ?? "";
+            const keys = Object.keys(objects).filter((key) => key.startsWith(prefix));
+            if (!Delimiter) return { Contents: keys.map((key) => ({ Key: key })) };
+            // Like S3, group keys with a delimiter after the prefix
+            const isInFolder = (key: string) => key.slice(prefix.length).includes(Delimiter);
+            const folders = keys.filter(isInFolder).map((key) => key.slice(0, key.indexOf(Delimiter, prefix.length) + 1));
+            return {
+                Contents: keys.filter((key) => !isInFolder(key)).map((key) => ({ Key: key })),
+                CommonPrefixes: [...new Set(folders)].map((folder) => ({ Prefix: folder })),
+            };
         }
         if (objects[Key] === undefined) {
             throw Object.assign(new Error("not found"), { name: "NotFound" });
@@ -60,13 +69,42 @@ test("finds newest config saved at or before the backup", () => {
     expect(findConfigKeyForBackup([newer], backup)).toBeUndefined();
 });
 
-test("lists only backups, newest first", async () => {
-    const newerKey = "Min1/backup-2026-12-23_00-00-00.zip";
-    mockBucket({ [CONFIG_KEY]: "{}", [BACKUP_KEY]: "", [newerKey]: "", "Code/recordings/raw/a.gz": "" });
-    const result = await listBackups(ADMIN);
+test("lists server names from top level folders", async () => {
+    mockBucket({
+        [CONFIG_KEY]: "{}",
+        [BACKUP_KEY]: "",
+        "Min1/world/region/a.mca": "",
+        "bad name/backup-2026-12-22_18-30-00.zip": "",
+        "file.txt": "",
+    });
+    const result = await listBackupServers(ADMIN);
+    expect(result.statusCode).toBe(200);
+    expect(JSON.parse(result.body)).toEqual({ serverNames: ["Pal1", "Min1"] });
+});
+
+test("lists only backups of the server, newest first", async () => {
+    const newerKey = "Pal1/backup-2026-12-23_00-00-00.zip";
+    mockBucket({
+        [CONFIG_KEY]: "{}",
+        [BACKUP_KEY]: "",
+        [newerKey]: "",
+        "Pal1/old/backup-2026-12-24_00-00-00.zip": "",
+        "Pal1/backup-old/a.zip": "",
+        "Pal10/backup-2026-12-24_00-00-00.zip": "",
+    });
+    const result = await listBackups(ADMIN, { serverName: "Pal1" });
     expect(result.statusCode).toBe(200);
     expect(JSON.parse(result.body).backups.map((backup: any) => backup.key)).toEqual([newerKey, BACKUP_KEY]);
 });
+
+test.each([undefined, null, 123, ["Pal1"], "", "/", "Pal1/", "Pal1/other", "../Pal1", "Pal 1", "Pal1\n"])(
+    "rejects invalid server name %p",
+    async (serverName) => {
+        const send = mockBucket({ [BACKUP_KEY]: "" });
+        expect((await listBackups(ADMIN, { serverName })).statusCode).toBe(400);
+        expect(send).not.toHaveBeenCalled();
+    },
+);
 
 test("returns config for backup, or null for old backups", async () => {
     mockBucket({ [BACKUP_KEY]: "", [CONFIG_KEY]: JSON.stringify({ gameId: "palworld" }) });
@@ -80,7 +118,8 @@ test("returns config for backup, or null for old backups", async () => {
 
 test("regular users cannot list backups or read configs", async () => {
     const send = mockBucket({});
-    expect((await listBackups(REGULAR_USER)).statusCode).toBe(403);
+    expect((await listBackupServers(REGULAR_USER)).statusCode).toBe(403);
+    expect((await listBackups(REGULAR_USER, { serverName: "Pal1" })).statusCode).toBe(403);
     expect((await getBackupConfig(REGULAR_USER, { backupKey: BACKUP_KEY })).statusCode).toBe(403);
     expect(send).not.toHaveBeenCalled();
 });

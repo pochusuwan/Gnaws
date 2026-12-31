@@ -1,12 +1,13 @@
 import { APIGatewayProxyResult } from "aws-lambda";
 import { GetObjectCommand, HeadObjectCommand, paginateListObjectsV2, PutObjectCommand } from "@aws-sdk/client-s3";
 import { s3Client } from "./clients";
-import { Backup, BackupConfig, GetBackupConfigResponse, ListBackupsResponse, Server } from "./types";
+import { Backup, BackupConfig, GetBackupConfigResponse, ListBackupServersResponse, ListBackupsResponse, Server } from "./types";
 import { ROLE_ADMIN, ROLE_OWNER, User } from "./users";
 import { clientError, forbidden, serverError, success } from "./util";
 
 const BACKUP_BUCKET_NAME = process.env.BACKUP_BUCKET_NAME!;
 const SCHEMA_VERSION = 1;
+const SERVER_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
 // <serverName>/backup-2026-12-22_18-30-00.zip. Time is UTC. Created by backup_server.sh
 const BACKUP_KEY_PATTERN = /^([a-zA-Z0-9_-]+)\/backup-(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})\.zip$/;
 
@@ -91,9 +92,27 @@ function toSortableTime(text: string): string {
     return text.replace(/\D/g, "").slice(0, 14);
 }
 
-async function listKeys(prefix?: string): Promise<string[]> {
+/**
+ * List top level folder names in the backup bucket, without listing the files in them.
+ */
+async function listFolderNames(): Promise<string[]> {
+    const names: string[] = [];
+    const pages = paginateListObjectsV2({ client: s3Client }, { Bucket: BACKUP_BUCKET_NAME, Delimiter: "/" });
+    for await (const page of pages) {
+        for (const folder of page.CommonPrefixes ?? []) {
+            // Folder prefix ends with "/"
+            if (folder.Prefix) names.push(folder.Prefix.slice(0, -1));
+        }
+    }
+    return names;
+}
+
+/**
+ * List files that start with the prefix. Files in subfolders are not included.
+ */
+async function listKeys(prefix: string): Promise<string[]> {
     const keys: string[] = [];
-    const pages = paginateListObjectsV2({ client: s3Client }, { Bucket: BACKUP_BUCKET_NAME, Prefix: prefix });
+    const pages = paginateListObjectsV2({ client: s3Client }, { Bucket: BACKUP_BUCKET_NAME, Prefix: prefix, Delimiter: "/" });
     for await (const page of pages) {
         for (const object of page.Contents ?? []) {
             if (object.Key) keys.push(object.Key);
@@ -124,14 +143,35 @@ export async function getConfigForBackup(backup: Backup): Promise<BackupConfig |
 }
 
 /**
- * List backups of all servers, including deleted servers. Newest first.
+ * List names of servers with a backup folder, including deleted servers.
  */
-export async function listBackups(user: User): Promise<APIGatewayProxyResult> {
+export async function listBackupServers(user: User): Promise<APIGatewayProxyResult> {
     if (user.role !== ROLE_ADMIN && user.role !== ROLE_OWNER) {
         return forbidden();
     }
     try {
-        const keys = await listKeys();
+        const folderNames = await listFolderNames();
+        const serverNames = folderNames.filter((name) => SERVER_NAME_PATTERN.test(name));
+        return success<ListBackupServersResponse>({ serverNames });
+    } catch (e: any) {
+        console.error(`Failed to list backup servers: ${e.message}`);
+        return serverError("Failed to list backup servers");
+    }
+}
+
+/**
+ * List backups of one server. Newest first.
+ */
+export async function listBackups(user: User, params: any): Promise<APIGatewayProxyResult> {
+    if (user.role !== ROLE_ADMIN && user.role !== ROLE_OWNER) {
+        return forbidden();
+    }
+    const serverName = params?.serverName;
+    if (typeof serverName !== "string" || !SERVER_NAME_PATTERN.test(serverName)) {
+        return clientError("Invalid serverName");
+    }
+    try {
+        const keys = await listKeys(`${serverName}/backup-`);
         const backups = keys.map(parseBackupKey).filter((backup) => backup !== null);
         backups.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         return success<ListBackupsResponse>({ backups });

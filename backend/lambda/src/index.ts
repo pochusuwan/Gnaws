@@ -10,7 +10,7 @@ import { checkForNewRelease } from "./versioning";
 import { EC2_STATE_EVENT, handleEc2StateChangeEvent, watchdogEvent } from "./eventBridge";
 import { getGame } from "./games";
 import { saveGameConfig } from "./gameConfig";
-import { getBackupConfig, listBackups } from "./configBackup";
+import { getBackupConfig, listBackups, listBackupServers } from "./configBackup";
 import { CREATE_RESTORE_URL_EVENT, createRestoreUrl } from "./createRestoreUrl";
 
 const MAX_BODY = 10_000;
@@ -27,6 +27,7 @@ const GET_GAME = "getGame";
 const SAVE_GAME_CONFIG = "saveGameConfig";
 const ADD_USER_TYPE = "addUser";
 const REGENERATE_PIN_TYPE = "regeneratePin";
+const LIST_BACKUP_SERVERS_TYPE = "listBackupServers";
 const LIST_BACKUPS_TYPE = "listBackups";
 const GET_BACKUP_CONFIG_TYPE = "getBackupConfig";
 const ALLOWED_REQUESTS = [
@@ -43,6 +44,7 @@ const ALLOWED_REQUESTS = [
     SAVE_GAME_CONFIG,
     ADD_USER_TYPE,
     REGENERATE_PIN_TYPE,
+    LIST_BACKUP_SERVERS_TYPE,
     LIST_BACKUPS_TYPE,
     GET_BACKUP_CONFIG_TYPE,
 ];
@@ -123,8 +125,11 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
     if (requestType === SAVE_GAME_CONFIG) {
         return await saveGameConfig(user, params);
     }
+    if (requestType === LIST_BACKUP_SERVERS_TYPE) {
+        return await listBackupServers(user);
+    }
     if (requestType === LIST_BACKUPS_TYPE) {
-        return await listBackups(user);
+        return await listBackups(user, params);
     }
     if (requestType === GET_BACKUP_CONFIG_TYPE) {
         return await getBackupConfig(user, params);
