@@ -114,22 +114,28 @@ export async function changeInstanceType(server: Server, instanceType: any): Pro
     }
 }
 
+/**
+ * Returns trimmed comma separated usernames, or null if invalid. Empty means no restriction.
+ */
+export function parseAllowedUsers(allowedUsers: unknown): string | null {
+    if (typeof allowedUsers !== "string") return null;
+    const trimmed = allowedUsers.trim();
+    if (trimmed.length === 0) return "";
+    const usernames = trimmed.split(",").map((username) => username.trim());
+    const allValid = usernames.every((username) => /^[a-zA-Z0-9]+$/.test(username));
+    return allValid ? trimmed : null;
+}
+
 export async function setAllowedUsers(server: Server, allowedUsers: any): Promise<APIGatewayProxyResult> {
     try {
-        if (typeof allowedUsers !== "string") {
-            return clientError("Invalid allowedUsers");
-        }
-        const trimmed = allowedUsers.trim();
-        if (trimmed.length > 0) {
-            const usernames = trimmed.split(",").map((u) => u.trim());
-            if (usernames.some((u) => !/^[a-zA-Z0-9]+$/.test(u))) {
-                return clientError("Invalid username in allowedUsers");
-            }
+        const parsedAllowedUsers = parseAllowedUsers(allowedUsers);
+        if (parsedAllowedUsers === null) {
+            return clientError("Invalid username in allowedUsers");
         }
         await updateServerAttributes(server.name, {
             configuration: {
                 ...server.configuration,
-                allowedUsers: trimmed,
+                allowedUsers: parsedAllowedUsers,
             },
         });
         return success({ message: "success" });

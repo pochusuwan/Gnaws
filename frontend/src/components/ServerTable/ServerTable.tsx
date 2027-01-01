@@ -140,6 +140,9 @@ function ServerRow(props: ServerRowProps) {
     let currentTask = "";
     if (server.workflow && server.workflow.currentTask && server.workflow.status !== "success") {
         currentTask = server.workflow.currentTask + ": " + server.workflow?.status;
+        if (server.workflow.status === "failed" && server.workflow.message) {
+            currentTask += `. ${server.workflow.message}`;
+        }
     }
     const showSpinner = serverRefreshingStatus(server) || serverHasRunningTask(server);
 
